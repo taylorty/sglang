@@ -400,6 +400,11 @@ class Runtime:
 
         self.url = self.server_args.url()
         self.generate_url = self.url + "/generate"
+        self._request_headers = {}
+        if self.server_args.api_key:
+            self._request_headers["Authorization"] = (
+                f"Bearer {self.server_args.api_key}"
+            )
 
         # NOTE: We store pid instead of proc to fix some issues during __delete__
         self.pid = None
@@ -420,7 +425,9 @@ class Runtime:
         with requests.Session() as session:
             while time.time() - start_time < launch_timeout:
                 try:
-                    response = session.get(f"{self.url}/health_generate")
+                    response = session.get(
+                        f"{self.url}/health_generate", headers=self._request_headers
+                    )
                     if response.status_code == 200:
                         break
                 except requests.RequestException:
@@ -437,7 +444,10 @@ class Runtime:
                 self.shutdown()
                 raise TimeoutError("Server failed to start within the timeout period.")
 
-        self.endpoint = RuntimeEndpoint(self.url)
+        self.endpoint = RuntimeEndpoint(
+            self.url,
+            api_key=self.server_args.api_key,
+        )
 
     def shutdown(self):
         from sglang.srt.utils import kill_process_tree
@@ -488,7 +498,11 @@ class Runtime:
         pos = 0
 
         timeout = aiohttp.ClientTimeout(total=3 * 3600)
-        async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
+        async with aiohttp.ClientSession(
+            timeout=timeout,
+            trust_env=True,
+            headers=self._request_headers,
+        ) as session:
             async with session.post(self.generate_url, json=json_data) as response:
                 async for chunk, _ in response.content.iter_chunks():
                     chunk = chunk.decode("utf-8")
@@ -529,6 +543,7 @@ class Runtime:
         response = requests.post(
             self.url + "/generate",
             json=json_data,
+            headers=self._request_headers,
         )
         return json.dumps(response.json())
 
@@ -537,11 +552,15 @@ class Runtime:
         prompt: Union[str, List[str], List[Dict], List[List[Dict]]],
     ):
         json_data = {"text": prompt}
-        response = requests.post(self.url + "/encode", json=json_data)
+        response = requests.post(
+            self.url + "/encode",
+            json=json_data,
+            headers=self._request_headers,
+        )
         return json.dumps(response.json())
 
     async def get_server_info(self):
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(headers=self._request_headers) as session:
             async with session.get(f"{self.url}/server_info") as response:
                 if response.status == 200:
                     return await response.json()
