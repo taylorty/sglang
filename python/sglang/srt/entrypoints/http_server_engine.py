@@ -11,6 +11,15 @@ from sglang.srt.server_args import ServerArgs
 from sglang.srt.utils import MultiprocessingSerializer, kill_process_tree
 
 
+def _get_auth_headers(server_args: ServerArgs, admin_request: bool = False) -> dict:
+    api_key = (
+        server_args.admin_api_key or server_args.api_key
+        if admin_request
+        else server_args.api_key
+    )
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+
 def launch_server_process(server_args: ServerArgs) -> multiprocessing.Process:
     # Resolve here, not in the child: the pipeline probes the device, and a
     # forked child cannot re-initialize CUDA if this process already has. The
@@ -31,7 +40,7 @@ def launch_server_process(server_args: ServerArgs) -> multiprocessing.Process:
             try:
                 headers = {
                     "Content-Type": "application/json; charset=utf-8",
-                    "Authorization": f"Bearer {server_args.api_key}",
+                    **_get_auth_headers(server_args),
                 }
                 response = session.get(
                     f"{base_url}/health_generate", headers=headers, verify=ssl_verify
@@ -64,17 +73,26 @@ class HttpServerEngineAdapter(EngineBase):
         )
         self.process = launch_server_process(self.server_args)
 
-    def _make_request(self, endpoint: str, payload: Optional[dict] = None):
+    def _make_request(
+        self,
+        endpoint: str,
+        payload: Optional[dict] = None,
+        admin_request: bool = False,
+    ):
         """Make a POST request to the specified endpoint with the given payload.
         Args:
             endpoint: The API endpoint to call
             payload: The JSON payload to send (default: empty dict)
+            admin_request: Whether the endpoint uses admin authentication
         Returns:
             The JSON response from the server
         """
         url = f"{self.server_args.url()}/{endpoint}"
         response = requests.post(
-            url, json=payload or {}, verify=self.server_args.ssl_verify()
+            url,
+            json=payload or {},
+            headers=_get_auth_headers(self.server_args, admin_request),
+            verify=self.server_args.ssl_verify(),
         )
         response.raise_for_status()
         return response.json()
@@ -101,6 +119,7 @@ class HttpServerEngineAdapter(EngineBase):
                 "load_format": load_format,
                 "flush_cache": flush_cache,
             },
+            admin_request=True,
         )
 
     def shutdown(self):
@@ -141,10 +160,10 @@ class HttpServerEngineAdapter(EngineBase):
         return self._make_request("generate", payload)
 
     def release_memory_occupation(self):
-        return self._make_request("release_memory_occupation")
+        return self._make_request("release_memory_occupation", admin_request=True)
 
     def resume_memory_occupation(self):
-        return self._make_request("resume_memory_occupation")
+        return self._make_request("resume_memory_occupation", admin_request=True)
 
     def flush_cache(self):
-        return self._make_request("flush_cache")
+        return self._make_request("flush_cache", admin_request=True)
