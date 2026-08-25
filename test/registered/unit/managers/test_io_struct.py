@@ -611,6 +611,42 @@ class TestGenerateReqInputNormalization(CustomTestCase):
         self.assertEqual(req.image_data[2], ["image1.jpg"])
         self.assertEqual(req.image_data[3], ["image2.jpg"])
 
+    def test_batched_sampling_params_are_independent(self):
+        cases = (
+            None,
+            {"temperature": 0.7},
+            [{"temperature": 0.7}, {"temperature": 0.9}],
+        )
+        for sampling_params in cases:
+            with self.subTest(sampling_params=sampling_params):
+                req = GenerateReqInput(
+                    text=["Prompt 1", "Prompt 2"],
+                    sampling_params=sampling_params,
+                )
+                req.normalize_batch_and_arguments()
+
+                self.assertIsNot(req.sampling_params[0], req.sampling_params[1])
+                req.sampling_params[0]["temperature"] = 0.1
+                self.assertNotEqual(
+                    req.sampling_params[0],
+                    req.sampling_params[1],
+                )
+
+    def test_parallel_sampling_params_are_independent(self):
+        sampling_params = [
+            {"temperature": 0.7, "n": 2},
+            {"temperature": 0.9, "n": 2},
+        ]
+        req = GenerateReqInput(
+            text=["Prompt 1", "Prompt 2"],
+            sampling_params=sampling_params,
+        )
+        req.normalize_batch_and_arguments()
+
+        self.assertEqual(len({id(params) for params in req.sampling_params}), 4)
+        req.sampling_params[0]["temperature"] = 0.1
+        self.assertEqual(req.sampling_params[2]["temperature"], 0.7)
+
     def test_single_example_with_image(self):
         """Test handling of single example with image."""
         req = GenerateReqInput(
@@ -1163,6 +1199,19 @@ class TestEmbeddingReqInputGetItem(CustomTestCase):
         )
         with self.assertRaisesRegex(ValueError, "must match batch size"):
             req.normalize_batch_and_arguments()
+
+    def test_batched_sampling_params_are_independent(self):
+        sampling_params = {"custom": "value"}
+        req = EmbeddingReqInput(
+            text=["first", "second"],
+            sampling_params=sampling_params,
+        )
+        req.normalize_batch_and_arguments()
+
+        self.assertEqual(sampling_params, {"custom": "value"})
+        self.assertIsNot(req.sampling_params[0], req.sampling_params[1])
+        req.sampling_params[0]["custom"] = "changed"
+        self.assertEqual(req.sampling_params[1]["custom"], "value")
 
 
 if __name__ == "__main__":
